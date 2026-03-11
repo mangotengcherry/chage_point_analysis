@@ -6,6 +6,8 @@ from .statistical import (
     WelchTTestDetector,
 )
 from .autoencoder import AutoencoderDetector
+from .shap_xgboost import SHAPXGBoostDetector
+from .isolation_forest import IsolationForestDetector
 
 __all__ = [
     "BaseDetector",
@@ -15,4 +17,6 @@ __all__ = [
     "TTestDetector",
     "WelchTTestDetector",
     "AutoencoderDetector",
+    "SHAPXGBoostDetector",
+    "IsolationForestDetector",
 ]

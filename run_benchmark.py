@@ -1,6 +1,6 @@
 """
 EDS BIN 변경점 탐지 벤치마크 실행 스크립트 (Wafer 기반)
-6가지 방법: 통계검정 4종 + AE Standalone + AE Dual-Path Pipeline
+8가지 방법: 통계검정 4종 + AE Standalone + AE Dual-Path + SHAP+XGBoost + Isolation Forest
 """
 import sys
 import os
@@ -20,6 +20,8 @@ from src.detectors import (
     TTestDetector,
     WelchTTestDetector,
     AutoencoderDetector,
+    SHAPXGBoostDetector,
+    IsolationForestDetector,
 )
 from src.evaluation import BenchmarkEvaluator
 from src.benchmark_visualization import BenchmarkVisualizer
@@ -72,6 +74,22 @@ def main():
             batch_size=64,
             lr=1e-3,
             train_ratio=0.8,
+        ),
+        SHAPXGBoostDetector(
+            n_estimators=100,
+            max_depth=4,
+            learning_rate=0.1,
+            threshold_multiplier=1.5,
+            n_rounds=50,
+            features_per_round=50,
+            random_state=42,
+        ),
+        IsolationForestDetector(
+            n_estimators=200,
+            contamination=0.05,
+            threshold_multiplier=1.5,
+            n_permutations=5,
+            random_state=42,
         ),
     ]
     for d in detectors:
@@ -218,6 +236,16 @@ def main():
             est_1000 = r.execution_time * (1000 / n_features) * 1.3
             est_5000 = r.execution_time * (5000 / n_features) * 2.0
             complexity = "O(n_wafers * n_features * epochs)"
+        elif r.method_name in ["SHAP+XGBoost"]:
+            # XGBoost+SHAP는 feature 수에 비례 (트리 학습)
+            est_1000 = r.execution_time * (1000 / n_features) * 1.2
+            est_5000 = r.execution_time * (5000 / n_features) * 1.5
+            complexity = "O(n_wafers * n_features * n_trees)"
+        elif r.method_name in ["Isolation Forest"]:
+            # IF는 feature 수에 비례 (permutation 반복)
+            est_1000 = r.execution_time * (1000 / n_features) * 1.1
+            est_5000 = r.execution_time * (5000 / n_features) * 1.2
+            complexity = "O(n_features * n_perm * n_comp)"
         else:
             # 통계검정은 feature 수에 비례
             est_1000 = r.execution_time * (1000 / n_features)
@@ -283,13 +311,19 @@ def main():
     print(f"     - AE Error + Raw Feature 이중 검증으로 신뢰도 향상")
 
     print(f"\n  6) 계산비용 분석:")
+    stat_methods = ["Mann-Whitney U", "KS Test", "T-test", "Welch's t-test"]
+    ml_methods = ["Autoencoder", "AE Dual-Path", "SHAP+XGBoost", "Isolation Forest"]
     stat_time = np.mean([r.execution_time for r in evaluator.results
-                         if r.method_name not in ["Autoencoder", "AE Dual-Path"]])
-    ae_time = np.mean([r.execution_time for r in evaluator.results
-                       if r.method_name in ["Autoencoder", "AE Dual-Path"]])
-    print(f"     - 통계검정 평균: {stat_time:.3f}s (실시간 서비스 적합)")
-    print(f"     - AE 기반 평균: {ae_time:.3f}s (배치 분석 적합)")
-    print(f"     - AE는 통계검정 대비 약 {ae_time/stat_time:.0f}배 느림")
+                         if r.method_name in stat_methods])
+    ml_times = [r for r in evaluator.results if r.method_name in ml_methods]
+    if ml_times:
+        ml_time = np.mean([r.execution_time for r in ml_times])
+        print(f"     - 통계검정 평균: {stat_time:.3f}s (실시간 서비스 적합)")
+        print(f"     - ML 기반 평균: {ml_time:.3f}s (배치 분석 적합)")
+        if stat_time > 0:
+            print(f"     - ML은 통계검정 대비 약 {ml_time/stat_time:.0f}배 느림")
+    else:
+        print(f"     - 통계검정 평균: {stat_time:.3f}s")
 
     # 결과 저장
     summary_df.to_csv("docs/benchmark_results/summary_table.csv", index=False)
